@@ -431,3 +431,6 @@ a { color: var(--primary-d); }
 @media (prefers-reduced-motion: reduce) { .bigplay, .sessbar .combo { animation: none; } }
 .ring.lockic svg.ic { position: static; transform: none; width: 24px; height: 24px; inset: auto; }
 @media (max-width: 520px) { .units { grid-template-columns: repeat(2, minmax(0, 1fr)); } .unode { padding: 12px 6px; } }
+
+.nolisten { margin-top: 12px; }
+.sessbar .nolchip { flex: none; font-size: .8rem; padding: 4px 10px; white-space: nowrap; }

@@ -211,7 +211,7 @@
     main.innerHTML = h;
     $('#utest').onclick = function () {
       var items = shuffle(ws).slice(0, 10).map(function (w, i) { return [exUa2pl, exPl2ua, exCloze, exListen][i % 4](w) || exPl2ua(w); });
-      runMC({ title: 'Test lekcji: ' + u.name, back: '#/etap/' + id, items: items, onEnd: function (good, n) {
+      runMC({ title: 'Test lekcji: ' + u.name, back: '#/etap/' + id, items: items, canSkipListen: true, onEnd: function (good, n) {
         if (good / n >= 0.8) {
           var t = U.today();
           ws.forEach(function (w) { var k = SRS.wid(w) + ':r'; if (!S.srs[k] || !S.srs[k].n) S.srs[k] = { e: 2.5, i: 7, n: 2, d: t + 7, l: 0 }; });
@@ -306,17 +306,20 @@
   /* ============================================================
      WSPÓLNY WIDOK PYTANIA (ABCD) + combo
      ============================================================ */
-  function askMC(stage, q, done) {
-    stage.innerHTML = '<div class="card fc qcard"><p class="qtitle">' + esc(q.title) + '</p>' + q.prompt + '</div><div class="opts' + (q.opts.length === 2 ? ' two' : '') + '">' + q.opts.map(function (o, i) { return '<button class="btn opt" data-i="' + i + '"><kbd>' + (i + 1) + '</kbd><span>' + o + '</span></button>'; }).join('') + '</div><div id="fb"></div>';
-    if (q.say && (q.listen || S.settings.autoplay)) setTimeout(function () { SP.speak(q.say); }, 250);
+  // onSkip (opcjonalnie): zadanie ze słuchu można zamienić na pisemne, gdy nie da się teraz słuchać
+  function askMC(stage, q, done, onSkip) {
+    stage.innerHTML = '<div class="card fc qcard"><p class="qtitle">' + esc(q.title) + '</p>' + q.prompt + '</div><div class="opts' + (q.opts.length === 2 ? ' two' : '') + '">' + q.opts.map(function (o, i) { return '<button class="btn opt" data-i="' + i + '"><kbd>' + (i + 1) + '</kbd><span>' + o + '</span></button>'; }).join('') + '</div>' + (q.listen && onSkip ? '<button type="button" class="btn ghost block nolisten" id="skipL">Nie mogę teraz słuchać</button>' : '') + '<div id="fb"></div>';
+    var sk = $('#skipL', stage); if (sk) sk.onclick = function () { if (!answered) { answered = true; try { speechSynthesis.cancel(); } catch (e) {} onSkip(); } };
+    if (q.say && (q.listen || S.settings.autoplay)) setTimeout(function () { if (!answered && !q.quiet) SP.speak(q.say); }, 250);
     var answered = false;
     function pick(i, b) {
       if (answered) return; answered = true;
+      if (sk) sk.remove();
       var ok = i === q.a;
       $$('.opt', stage).forEach(function (x) { x.disabled = true; if (+x.getAttribute('data-i') === q.a) x.classList.add('right'); });
       if (!ok) b.classList.add('wrong'); else b.classList.add('pop');
       G.sfx(ok ? 'ok' : 'bad');
-      if (q.sayAfter) SP.speak(q.sayAfter);
+      if (q.sayAfter && !q.quiet) SP.speak(q.sayAfter);
       $('#fb', stage).innerHTML = '<div class="verdict ' + (ok ? 'ok' : 'bad') + '"><b>' + (ok ? G.praise() : 'Niezupełnie.') + '</b></div>' + (q.reveal || '') + (q.extra || '') + '<button class="btn primary block" id="nx">Dalej <kbd>Enter</kbd></button>';
       $('#nx', stage).onclick = function () { done(ok, b); };
       $('#nx', stage).focus({ preventScroll: true });
@@ -341,7 +344,7 @@
       var near = !ok && U.lev(a.replace(/\s*\/\s*/g, '/'), exp.replace(/\s*\/\s*/g, '/')) <= 1 && exp.length > 4;
       var half = !ok && pair && ap.length === 1 && ap[0] === ep[0];
       finished = true; inp.disabled = true; $('#kbh', stage).innerHTML = '';
-      G.sfx(ok || near ? 'ok' : 'bad'); SP.speak(w.ua);
+      G.sfx(ok || near ? 'ok' : 'bad'); if (!q.quiet) SP.speak(w.ua);
       var msg = ok ? '<b>' + G.praise() + '</b>' : near ? '<b>Prawie – literówka.</b> Zaliczam, ale popraw zapis.' : half ? '<b>Brakuje formy dokonanej.</b>' : '<b>Niezupełnie.</b> Wpisałeś: <span lang="uk">' + esc(inp.value) + '</span>';
       $('#fb', stage).innerHTML = '<div class="verdict ' + (ok ? 'ok' : near || half ? 'typo' : 'bad') + '">' + msg + '</div>' + q.reveal + '<button class="btn primary block" id="nx">Dalej <kbd>Enter</kbd></button>';
       $('#nx', stage).onclick = function () { done(ok || near, $('#chk', stage)); };
@@ -355,7 +358,7 @@
   V.trening = function (scope) {
     scope = scope || 'all';
     var u = scope === 'all' ? null : unitById(scope);
-    var queue = buildQueue(scope), pos = 0, done = 0, okc = 0, combo = 0, best = 0, retries = {}, keyH = null;
+    var queue = buildQueue(scope), pos = 0, done = 0, okc = 0, combo = 0, best = 0, retries = {}, keyH = null, noListen = false;
     var back = u ? '#/etap/' + scope : '#/sciezka', title = u ? 'Trening: ' + u.name : 'Codzienny trening';
     if (!queue.length) {
       main.innerHTML = head(title, '', back) + '<section class="card empty"><h2>Na dziś wszystko!</h2><p>Brak powtórek i nowych słów w tym zakresie. Wróć jutro, zwiększ limit nowych słów w ustawieniach albo poćwicz słuchanie.</p><div class="row center"><a class="btn primary" href="#/sluchanie">Słuchanie</a><a class="btn" href="#/sciezka">Ścieżka</a></div></section>';
@@ -365,21 +368,22 @@
     function onKey(e) { if (e.target.tagName === 'INPUT' && e.key !== 'Enter') return; if (keyH) keyH(e); }
     document.addEventListener('keydown', onKey);
     cleanup = function () { document.removeEventListener('keydown', onKey); };
-    function bar2() { $('.sessbar').innerHTML = bar(pos, queue.length) + '<span>' + Math.min(pos + 1, queue.length) + '/' + queue.length + '</span>' + (combo >= 3 ? '<span class="combo">' + ic('flame') + combo + '</span>' : ''); }
+    function bar2() { $('.sessbar').innerHTML = bar(pos, queue.length) + '<span>' + Math.min(pos + 1, queue.length) + '/' + queue.length + '</span>' + (combo >= 3 ? '<span class="combo">' + ic('flame') + combo + '</span>' : '') + (noListen ? '<button type="button" class="chip nolchip" id="lisOn" title="Kliknij, aby znów dostawać zadania ze słuchu">bez słuchania ✕</button>' : ''); var lo = $('#lisOn'); if (lo) lo.onclick = function () { noListen = false; bar2(); }; }
     function next() {
       if (pos >= queue.length) return finish();
       bar2();
       var e = queue[pos];
       if (e.isNew && !e.shown) return intro(e);
       var q = chooseEx(e);
-      keyH = (q.kind === 'type' ? askType : askMC)($('#stage'), q, function (ok, b) { result(e, ok, b); });
+      if (noListen) { if (q.listen) q = exUa2pl(e.w); q.quiet = true; } // to samo słowo, ale na piśmie – powtórka się liczy
+      keyH = (q.kind === 'type' ? askType : askMC)($('#stage'), q, function (ok, b) { result(e, ok, b); }, function () { noListen = true; next(); });
     }
     function intro(e) {
       e.shown = true; var w = e.w;
       $('#stage').innerHTML = '<div class="card fc introcard"><span class="newtag">nowe słowo</span><div class="meta">' + esc(POS[w.pos] || '') + ' · ' + lvOf(w) + '</div><div class="big">' + uaw(w.ua) + '</div><div class="sayrow">' + sayBoth(w.ua) + '</div><div class="pl bigpl">' + esc(w.pl) + '</div>' +
         (w.forms ? '<div class="forms" lang="uk">' + st(w.forms) + '</div>' : '') + '<div class="tags"><span class="tag ' + SIM[w.sim][1] + '">' + SIM[w.sim][0] + '</span></div>' +
         (w.ex ? '<div class="ex"><p lang="uk">' + st(w.ex) + ' ' + say(w.ex) + '</p><p class="muted">' + esc(w.exPl) + '</p></div>' : '') + '</div><div class="actions"><button class="btn primary block" id="gotit">Zapamiętane – sprawdź mnie <kbd>Enter</kbd></button></div>';
-      if (S.settings.autoplay) SP.speak(w.ua);
+      if (S.settings.autoplay && !noListen) SP.speak(w.ua);
       $('#gotit').onclick = next;
       keyH = function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); next(); } };
     }
@@ -423,7 +427,7 @@
      RUNDA PYTAŃ (testy lekcji, słuchanie)
      ============================================================ */
   function runMC(o) {
-    var items = o.items.filter(Boolean), k = 0, good = 0, combo = 0, keyH = null;
+    var items = o.items.filter(Boolean), k = 0, good = 0, combo = 0, keyH = null, noListen = false;
     main.innerHTML = head(esc(o.title), o.sub || '', o.back) + '<div class="sessbar"></div><div id="stage"></div>';
     function onKey(e) { if (e.target.tagName === 'INPUT') return; if (keyH) keyH(e); }
     document.addEventListener('keydown', onKey);
@@ -432,11 +436,12 @@
       if (k >= items.length) return end();
       $('.sessbar').innerHTML = bar(k, items.length) + '<span>' + (k + 1) + '/' + items.length + '</span>' + (combo >= 3 ? '<span class="combo">' + ic('flame') + combo + '</span>' : '');
       var q = items[k];
+      if (noListen) { if (q.listen && q.w) q = exUa2pl(q.w); q.quiet = true; }
       keyH = askMC($('#stage'), q, function (ok, b) {
         if (ok) { good++; combo++; var r = b.getBoundingClientRect(); G.addXP(1, r.left, r.top); floatXP('+1', r.left + r.width / 2, r.top); if (o.counter) { S.stats[o.counter] = (S.stats[o.counter] || 0) + 1; G.save(); } }
         else combo = 0;
         k++; show();
-      });
+      }, o.canSkipListen ? function () { noListen = true; show(); } : null);
     }
     function end() {
       keyH = null; document.removeEventListener('keydown', onKey);
